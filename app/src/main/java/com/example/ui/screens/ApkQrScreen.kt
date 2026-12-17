@@ -70,6 +70,10 @@ import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
+private const val DEFAULT_GITHUB_REPO = "rudysoobran/ApexRush"
+private const val DEFAULT_APK_DOWNLOAD_URL =
+    "https://github.com/rudysoobran/ApexRush/releases/latest/download/ApexRush.apk"
+
 @Composable
 fun ApkQrScreen(
     savedRepoInput: String,
@@ -79,11 +83,14 @@ fun ApkQrScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var inputText by remember(savedRepoInput) { mutableStateOf(savedRepoInput) }
-    var isPureFullScreen by remember(savedApkUrl) { mutableStateOf(savedApkUrl.isNotBlank()) }
+    val apkDownloadUrl = savedApkUrl.ifBlank { DEFAULT_APK_DOWNLOAD_URL }
+    var inputText by remember(savedRepoInput) {
+        mutableStateOf(savedRepoInput.ifBlank { DEFAULT_GITHUB_REPO })
+    }
+    var isPureFullScreen by remember(savedApkUrl) { mutableStateOf(true) }
 
     BackHandler {
-        if (isPureFullScreen && savedApkUrl.isNotBlank()) {
+        if (isPureFullScreen) {
             isPureFullScreen = false
         } else {
             onBack()
@@ -105,7 +112,7 @@ fun ApkQrScreen(
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        if (isPureFullScreen && savedApkUrl.isNotBlank()) {
+        if (isPureFullScreen) {
             // Pure Full-Screen High-Contrast QR Viewer
             Column(
                 modifier = Modifier
@@ -137,7 +144,7 @@ fun ApkQrScreen(
                             color = NitroCyan
                         )
                         Text(
-                            text = "APEX RUSH • GITHUB RELEASE",
+                            text = "APEX RUSH • LATEST APK",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -188,7 +195,7 @@ fun ApkQrScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = savedApkUrl,
+                        text = apkDownloadUrl,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -208,7 +215,7 @@ fun ApkQrScreen(
                             Text("CHANGE REPO")
                         }
                         Button(
-                            onClick = { shareApkLink(savedApkUrl) },
+                            onClick = { shareApkLink(apkDownloadUrl) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = NitroCyan,
                                 contentColor = Color.Black
@@ -341,7 +348,7 @@ fun ApkQrScreen(
                     }
                 }
 
-                if (savedApkUrl.isNotBlank()) {
+                if (apkDownloadUrl.isNotBlank()) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.dp, NitroCyan.copy(alpha = 0.6f)),
@@ -365,7 +372,7 @@ fun ApkQrScreen(
                                     .testTag("preview_qr_plate")
                             ) {
                                 QrCodeMatrixCanvas(
-                                    content = savedApkUrl,
+                                    content = apkDownloadUrl,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(12.dp)
@@ -373,7 +380,7 @@ fun ApkQrScreen(
                             }
 
                             Text(
-                                text = savedApkUrl,
+                                text = apkDownloadUrl,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -401,7 +408,7 @@ fun ApkQrScreen(
                                     Text("FULL SCREEN")
                                 }
                                 OutlinedButton(
-                                    onClick = { shareApkLink(savedApkUrl) },
+                                    onClick = { shareApkLink(apkDownloadUrl) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -443,7 +450,7 @@ fun ApkQrScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Push your app to GitHub and attach the APK to a Release, then enter owner/repo or the .apk download URL above to display a full-screen scannable QR code.",
+                                text = "Scan the latest APK link to download Apex Rush. Use CHANGE REPO to resolve a different GitHub release or APK URL.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
