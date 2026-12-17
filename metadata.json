@@ -1,0 +1,6 @@
+{
+  "name": "Apex Rush",
+  "description": "High-octane arcade car racing app with responsive controls, drift & nitro mechanics, multi-circuit tracks, and cloud-synced garage & lap records.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

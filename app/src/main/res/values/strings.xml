@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Apex Rush</string>
+    <string name="nav_paddock">Paddock</string>
+    <string name="nav_circuits">Circuits</string>
+    <string name="nav_garage">Garage</string>
+    <string name="nav_records">Records</string>
+    <string name="cta_race_now">RACE NOW</string>
+    <string name="cta_resume">RESUME</string>
+    <string name="cta_restart">RESTART RACE</string>
+    <string name="cta_exit_paddock">EXIT TO PADDOCK</string>
+    <string name="label_credits">CREDITS</string>
+    <string name="label_best_lap">BEST LAP</string>
+    <string name="label_top_speed">TOP SPEED</string>
+    <string name="label_drift_score">DRIFT PTS</string>
+    <string name="label_controls">CONTROLS</string>
+    <string name="label_difficulty">DIFFICULTY</string>
+    <string name="cd_hero_banner">Apex Rush pit lane supercar banner</string>
+    <string name="cd_track_preview">Circuit track preview</string>
+    <string name="cd_pause_race">Pause race</string>
+    <string name="cd_steer_left">Steer left</string>
+    <string name="cd_steer_right">Steer right</string>
+    <string name="cd_brake_drift">Brake and drift</string>
+    <string name="cd_throttle">Throttle accelerate</string>
+    <string name="cd_nitro_boost">Activate nitro boost</string>
+    <string name="cd_fire_weapon">Fire mounted weapons</string>
+</resources>
