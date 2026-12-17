@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GpsFixed
@@ -51,11 +53,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -66,23 +70,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.CarProgressEntity
 import com.example.data.repository.RaceFinishSummary
+import com.example.engine.ControllerInputManager
 import com.example.engine.RaceInput
 import com.example.engine.RacePhase
 import com.example.engine.RacePhysicsEngine
 import com.example.engine.RaceState
+import com.example.engine.TvMirrorManager
 import com.example.engine.formatRaceTime
 import com.example.engine.rememberTiltSteerInput
 import com.example.model.CarSpec
 import com.example.model.ControlMode
+import com.example.model.ControllerMappingConfig
+import com.example.model.GameControlAction
 import com.example.model.RaceDifficulty
 import com.example.model.RacingCatalog
 import com.example.model.TrackSpec
@@ -102,6 +113,9 @@ fun RaceScreen(
     controlMode: ControlMode,
     difficulty: RaceDifficulty,
     hapticsEnabled: Boolean,
+    controllerConfig: ControllerMappingConfig = ControllerMappingConfig(),
+    tvMirrorCleanHud: Boolean = true,
+    onGameplayInputActive: (Boolean) -> Unit = {},
     onToggleControlMode: (ControlMode) -> Unit,
     onRecordRaceFinish: suspend (
         position: Int,
@@ -140,6 +154,57 @@ fun RaceScreen(
     var manualThrottleHeld by remember { mutableStateOf(false) }
 
     val tiltSteer by rememberTiltSteerInput(enabled = controlMode == ControlMode.TILT_STEER)
+    val connectedGamepads by ControllerInputManager.connectedGamepads.collectAsStateWithLifecycle()
+    val liveGamepadState by ControllerInputManager.liveState.collectAsStateWithLifecycle()
+    val tvDisplayStatus by TvMirrorManager.displayStatus.collectAsStateWithLifecycle()
+    val padInputForHud = remember(liveGamepadState, controllerConfig) {
+        ControllerInputManager.buildRaceInput(controllerConfig, liveGamepadState)
+    }
+
+    val currentControlMode by rememberUpdatedState(controlMode)
+    val currentControllerConfig by rememberUpdatedState(controllerConfig)
+    val view = LocalView.current
+
+    DisposableEffect(view) {
+        val prevKeepOn = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose {
+            view.keepScreenOn = prevKeepOn
+            onGameplayInputActive(false)
+            TvMirrorManager.clearRaceSnapshot()
+        }
+    }
+
+    LaunchedEffect(raceState.phase) {
+        onGameplayInputActive(raceState.phase == RacePhase.COUNTDOWN || raceState.phase == RacePhase.RACING)
+        TvMirrorManager.updateRaceSnapshot(
+            raceState = raceState,
+            track = track,
+            car = car,
+            livery = livery
+        )
+    }
+
+    val pauseKeyActive = ControllerInputManager.isActionActive(
+        GameControlAction.PAUSE,
+        controllerConfig,
+        liveGamepadState
+    )
+    var prevPauseKeyActive by remember { mutableStateOf(false) }
+    LaunchedEffect(pauseKeyActive, raceState.phase) {
+        if (pauseKeyActive && !prevPauseKeyActive) {
+            when (raceState.phase) {
+                RacePhase.RACING, RacePhase.COUNTDOWN -> {
+                    raceState = raceState.copy(phase = RacePhase.PAUSED)
+                }
+                RacePhase.PAUSED -> {
+                    raceState = raceState.copy(phase = RacePhase.RACING)
+                }
+                RacePhase.FINISHED -> Unit
+            }
+        }
+        prevPauseKeyActive = pauseKeyActive
+    }
 
     BackHandler {
         when (raceState.phase) {
@@ -168,24 +233,41 @@ fun RaceScreen(
                 val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 lastNanos = frameNanos
 
+                val padLive = ControllerInputManager.liveState.value
+                val padInput = ControllerInputManager.buildRaceInput(currentControllerConfig, padLive)
+                val padConnected = ControllerInputManager.connectedGamepads.value.isNotEmpty() ||
+                    padLive.pressedKeyCodes.isNotEmpty() ||
+                    padLive.axisValues.values.any { abs(it) > 0.1f }
+
                 val touchSteer = when {
                     steerLeftHeld && !steerRightHeld -> -1f
                     steerRightHeld && !steerLeftHeld -> 1f
                     else -> 0f
                 }
-                val combinedSteer = if (controlMode == ControlMode.TILT_STEER) {
-                    if (touchSteer != 0f) touchSteer else tiltSteer
+                val combinedSteer = when {
+                    touchSteer != 0f -> touchSteer
+                    abs(padInput.steer) > 0.05f -> padInput.steer
+                    currentControlMode == ControlMode.TILT_STEER -> tiltSteer
+                    else -> 0f
+                }
+
+                val brakeActive = brakeDriftHeld || padInput.brake
+                val nitroActive = nitroHeld || padInput.nitro
+                val fireActive = fireHeld || padInput.fire
+                val throttleActive = if (currentControlMode == ControlMode.GAMEPAD && padConnected) {
+                    padInput.throttle || manualThrottleHeld
                 } else {
-                    touchSteer
+                    val touchThrottle = if (autoThrottle) !brakeActive else manualThrottleHeld
+                    touchThrottle || (!currentControllerConfig.autoThrottleWithController && padInput.throttle)
                 }
 
                 val input = RaceInput(
-                    throttle = if (autoThrottle) !brakeDriftHeld else manualThrottleHeld,
-                    brake = brakeDriftHeld,
+                    throttle = throttleActive,
+                    brake = brakeActive,
                     steer = combinedSteer,
-                    nitro = nitroHeld,
-                    drift = brakeDriftHeld && abs(combinedSteer) > 0.2f,
-                    fire = fireHeld
+                    nitro = nitroActive,
+                    drift = brakeActive && abs(combinedSteer) > 0.2f,
+                    fire = fireActive
                 )
 
                 val nextState = RacePhysicsEngine.step(
@@ -201,6 +283,12 @@ fun RaceScreen(
                     dtSeconds = dt
                 )
                 raceState = nextState
+                TvMirrorManager.updateRaceSnapshot(
+                    raceState = nextState,
+                    track = track,
+                    car = car,
+                    livery = livery
+                )
 
                 if (hapticsEnabled) {
                     when {
@@ -263,6 +351,11 @@ fun RaceScreen(
             BottomRaceControlsAndCluster(
                 state = raceState,
                 controlMode = controlMode,
+                controllerConfig = controllerConfig,
+                connectedControllerName = connectedGamepads.firstOrNull()?.name,
+                isTvConnected = tvDisplayStatus.isTvConnected,
+                tvMirrorCleanHud = tvMirrorCleanHud,
+                padInput = padInputForHud,
                 autoThrottle = autoThrottle,
                 steerLeftHeld = steerLeftHeld,
                 steerRightHeld = steerRightHeld,
@@ -299,11 +392,8 @@ fun RaceScreen(
                     raceKey += 1
                 },
                 onToggleControl = {
-                    val next = if (controlMode == ControlMode.TOUCH_PADS) {
-                        ControlMode.TILT_STEER
-                    } else {
-                        ControlMode.TOUCH_PADS
-                    }
+                    val modes = ControlMode.entries
+                    val next = modes[(controlMode.ordinal + 1) % modes.size]
                     onToggleControlMode(next)
                 },
                 onToggleAutoThrottle = { autoThrottle = !autoThrottle },
@@ -639,6 +729,11 @@ private fun CenterRaceOverlay(
 private fun BottomRaceControlsAndCluster(
     state: RaceState,
     controlMode: ControlMode,
+    controllerConfig: ControllerMappingConfig,
+    connectedControllerName: String?,
+    isTvConnected: Boolean,
+    tvMirrorCleanHud: Boolean,
+    padInput: RaceInput,
     autoThrottle: Boolean,
     steerLeftHeld: Boolean,
     steerRightHeld: Boolean,
@@ -761,50 +856,156 @@ private fun BottomRaceControlsAndCluster(
             }
         }
 
-        // Ergonomic Controls Row
+        // Ergonomic Controls Row (or Clean TV Mirror Strip when TV + Controller active)
+        val useCleanTvHud = tvMirrorCleanHud &&
+            connectedControllerName != null &&
+            (controlMode == ControlMode.GAMEPAD || isTvConnected)
+
+        if (useCleanTvHud) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, TrackEmerald.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isTvConnected) Icons.Default.CastConnected else Icons.Default.BluetoothConnected,
+                            contentDescription = "TV Mirror Controller HUD",
+                            tint = TrackEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isTvConnected) {
+                                "TV MIRROR • $connectedControllerName"
+                            } else {
+                                "CONTROLLER • $connectedControllerName"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TrackEmerald,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    val fireLabel = controllerConfig.bindings[GameControlAction.FIRE_WEAPON]?.displayLabel() ?: "X"
+                    val nitroLabel = controllerConfig.bindings[GameControlAction.NITRO]?.displayLabel() ?: "A"
+                    Text(
+                        text = "FIRE:$fireLabel  NITRO:$nitroLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NitroCyan
+                    )
+                }
+            }
+        } else {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (controlMode == ControlMode.TOUCH_PADS) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HoldControlPad(
-                        label = null,
-                        icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.cd_steer_left),
-                        isActive = steerLeftHeld,
-                        accentColor = MaterialTheme.colorScheme.onSurface,
-                        onHoldChanged = onSteerLeftChanged,
-                        modifier = Modifier
-                            .size(width = 70.dp, height = 66.dp)
-                            .testTag("steer_left_pad")
-                    )
-                    HoldControlPad(
-                        label = null,
-                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.cd_steer_right),
-                        isActive = steerRightHeld,
-                        accentColor = MaterialTheme.colorScheme.onSurface,
-                        onHoldChanged = onSteerRightChanged,
-                        modifier = Modifier
-                            .size(width = 70.dp, height = 66.dp)
-                            .testTag("steer_right_pad")
-                    )
+            when {
+                controlMode == ControlMode.TILT_STEER -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, NitroCyan.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "TILT\nSTEER",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NitroCyan,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                        )
+                    }
                 }
-            } else {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, NitroCyan.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = "TILT\nSTEER",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NitroCyan,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                    )
+                controlMode == ControlMode.GAMEPAD && connectedControllerName != null -> {
+                    val gasLabel = if (controllerConfig.autoThrottleWithController) {
+                        "AUTO"
+                    } else {
+                        controllerConfig.bindings[GameControlAction.THROTTLE]?.displayLabel() ?: "RT"
+                    }
+                    val fireLabel = controllerConfig.bindings[GameControlAction.FIRE_WEAPON]?.displayLabel() ?: "X"
+                    val nitroLabel = controllerConfig.bindings[GameControlAction.NITRO]?.displayLabel() ?: "A"
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, TrackEmerald.copy(alpha = 0.7f)),
+                        modifier = Modifier.widthIn(max = 175.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BluetoothConnected,
+                                    contentDescription = "Bluetooth controller active",
+                                    tint = TrackEmerald,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = connectedControllerName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TrackEmerald,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "GAS:$gasLabel • FIRE:$fireLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "NITRO:$nitroLabel • ${controllerConfig.steeringAxis.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NitroCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HoldControlPad(
+                            label = null,
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.cd_steer_left),
+                            isActive = steerLeftHeld || padInput.steer < -0.25f,
+                            accentColor = MaterialTheme.colorScheme.onSurface,
+                            onHoldChanged = onSteerLeftChanged,
+                            modifier = Modifier
+                                .size(width = 70.dp, height = 66.dp)
+                                .testTag("steer_left_pad")
+                        )
+                        HoldControlPad(
+                            label = null,
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.cd_steer_right),
+                            isActive = steerRightHeld || padInput.steer > 0.25f,
+                            accentColor = MaterialTheme.colorScheme.onSurface,
+                            onHoldChanged = onSteerRightChanged,
+                            modifier = Modifier
+                                .size(width = 70.dp, height = 66.dp)
+                                .testTag("steer_right_pad")
+                        )
+                    }
                 }
             }
 
@@ -813,7 +1014,7 @@ private fun BottomRaceControlsAndCluster(
                     label = "DRIFT",
                     icon = null,
                     contentDescription = stringResource(R.string.cd_brake_drift),
-                    isActive = brakeDriftHeld,
+                    isActive = brakeDriftHeld || padInput.brake,
                     accentColor = RacingCrimson,
                     onHoldChanged = onBrakeDriftChanged,
                     modifier = Modifier
@@ -826,7 +1027,7 @@ private fun BottomRaceControlsAndCluster(
                     label = "FIRE",
                     icon = Icons.Default.GpsFixed,
                     contentDescription = stringResource(R.string.cd_fire_weapon),
-                    isActive = fireHeld,
+                    isActive = fireHeld || padInput.fire,
                     accentColor = fireAccent,
                     onHoldChanged = onFireChanged,
                     modifier = Modifier
@@ -838,7 +1039,7 @@ private fun BottomRaceControlsAndCluster(
                     label = "NITRO",
                     icon = Icons.Default.Bolt,
                     contentDescription = stringResource(R.string.cd_nitro_boost),
-                    isActive = nitroHeld,
+                    isActive = nitroHeld || padInput.nitro,
                     accentColor = NitroCyan,
                     onHoldChanged = onNitroChanged,
                     modifier = Modifier
@@ -846,20 +1047,23 @@ private fun BottomRaceControlsAndCluster(
                         .testTag("nitro_pad")
                 )
 
-                if (!autoThrottle) {
-                    HoldControlPad(
-                        label = "GAS",
-                        icon = Icons.Default.Speed,
-                        contentDescription = stringResource(R.string.cd_throttle),
-                        isActive = manualThrottleHeld,
-                        accentColor = TrackEmerald,
-                        onHoldChanged = onManualThrottleChanged,
-                        modifier = Modifier
-                            .size(width = 60.dp, height = 66.dp)
-                            .testTag("gas_pad")
-                    )
+                if (!autoThrottle || (controlMode == ControlMode.GAMEPAD && connectedControllerName == null)) {
+                    if (!autoThrottle) {
+                        HoldControlPad(
+                            label = "GAS",
+                            icon = Icons.Default.Speed,
+                            contentDescription = stringResource(R.string.cd_throttle),
+                            isActive = manualThrottleHeld || padInput.throttle,
+                            accentColor = TrackEmerald,
+                            onHoldChanged = onManualThrottleChanged,
+                            modifier = Modifier
+                                .size(width = 60.dp, height = 66.dp)
+                                .testTag("gas_pad")
+                        )
+                    }
                 }
             }
+        }
         }
     }
 }

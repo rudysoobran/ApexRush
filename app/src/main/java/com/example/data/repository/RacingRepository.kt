@@ -5,6 +5,7 @@ import com.example.data.local.PlayerProfileEntity
 import com.example.data.local.RacingDao
 import com.example.data.local.RaceRecordEntity
 import com.example.model.ControlMode
+import com.example.model.ControllerMappingConfig
 import com.example.model.RaceDifficulty
 import com.example.model.RacingCatalog
 import com.example.model.UpgradePart
@@ -76,6 +77,34 @@ class RacingRepository(private val dao: RacingDao) {
         ensureSeeded()
         val profile = dao.getProfileOnce() ?: PlayerProfileEntity()
         dao.upsertProfile(profile.copy(hapticsEnabled = enabled))
+    }
+
+    suspend fun saveApkDownloadTarget(repoInput: String, downloadUrl: String) {
+        ensureSeeded()
+        val profile = dao.getProfileOnce() ?: PlayerProfileEntity()
+        dao.upsertProfile(
+            profile.copy(
+                githubRepoInput = repoInput,
+                apkDownloadUrl = downloadUrl
+            )
+        )
+    }
+
+    suspend fun saveControllerConfig(config: ControllerMappingConfig) {
+        ensureSeeded()
+        val profile = dao.getProfileOnce() ?: PlayerProfileEntity()
+        dao.upsertProfile(profile.copy(controllerConfigJson = config.toJsonString()))
+    }
+
+    suspend fun saveTvMirrorSettings(cleanHud: Boolean, presentationEnabled: Boolean) {
+        ensureSeeded()
+        val profile = dao.getProfileOnce() ?: PlayerProfileEntity()
+        dao.upsertProfile(
+            profile.copy(
+                tvMirrorCleanHud = cleanHud,
+                tvPresentationEnabled = presentationEnabled
+            )
+        )
     }
 
     suspend fun unlockCar(carId: String): Boolean {

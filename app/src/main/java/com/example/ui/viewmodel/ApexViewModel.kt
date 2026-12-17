@@ -6,9 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.CarProgressEntity
 import com.example.data.local.PlayerProfileEntity
 import com.example.data.local.RaceRecordEntity
+import com.example.data.remote.GitHubReleaseResolver
 import com.example.data.repository.RaceFinishSummary
 import com.example.data.repository.RacingRepository
 import com.example.model.ControlMode
+import com.example.model.ControllerMappingConfig
 import com.example.model.RaceDifficulty
 import com.example.model.RacingCatalog
 import com.example.model.UpgradePart
@@ -19,12 +21,21 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+sealed interface ApkResolveUiState {
+    data object Idle : ApkResolveUiState
+    data object Loading : ApkResolveUiState
+    data class Success(val label: String, val isDirectApk: Boolean) : ApkResolveUiState
+    data class Error(val message: String) : ApkResolveUiState
+}
+
 data class ApexUiState(
     val isReady: Boolean = false,
     val profile: PlayerProfileEntity = PlayerProfileEntity(),
     val carProgress: Map<String, CarProgressEntity> = emptyMap(),
     val records: List<RaceRecordEntity> = emptyList(),
-    val feedbackMessage: String? = null
+    val feedbackMessage: String? = null,
+    val apkResolveState: ApkResolveUiState = ApkResolveUiState.Idle,
+    val controllerConfig: ControllerMappingConfig = ControllerMappingConfig()
 )
 
 class ApexViewModel(
@@ -33,20 +44,26 @@ class ApexViewModel(
 
     private val feedbackFlow = MutableStateFlow<String?>(null)
     private val readyFlow = MutableStateFlow(false)
+    private val apkResolveFlow = MutableStateFlow<ApkResolveUiState>(ApkResolveUiState.Idle)
 
     val uiState: StateFlow<ApexUiState> = combine(
         readyFlow,
         repository.profileFlow,
         repository.carProgressFlow,
         repository.raceRecordsFlow,
-        feedbackFlow
-    ) { ready, profile, cars, records, feedback ->
+        feedbackFlow,
+        apkResolveFlow
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profile = values[1] as PlayerProfileEntity
         ApexUiState(
-            isReady = ready,
+            isReady = values[0] as Boolean,
             profile = profile,
-            carProgress = cars,
-            records = records,
-            feedbackMessage = feedback
+            carProgress = values[2] as Map<String, CarProgressEntity>,
+            records = values[3] as List<RaceRecordEntity>,
+            feedbackMessage = values[4] as String?,
+            apkResolveState = values[5] as ApkResolveUiState,
+            controllerConfig = ControllerMappingConfig.fromJsonString(profile.controllerConfigJson)
         )
     }.stateIn(
         scope = viewModelScope,
@@ -130,6 +147,42 @@ class ApexViewModel(
             driftScore = driftScore,
             takedowns = takedowns
         )
+    }
+
+    fun resolveAndSaveApkUrl(rawInput: String) {
+        viewModelScope.launch {
+            apkResolveFlow.value = ApkResolveUiState.Loading
+            val result = GitHubReleaseResolver.resolveApkUrl(rawInput)
+            result.fold(
+                onSuccess = { resolved ->
+                    repository.saveApkDownloadTarget(
+                        repoInput = rawInput.trim(),
+                        downloadUrl = resolved.downloadUrl
+                    )
+                    apkResolveFlow.value = ApkResolveUiState.Success(
+                        label = resolved.label,
+                        isDirectApk = resolved.isDirectApk
+                    )
+                },
+                onFailure = { error ->
+                    apkResolveFlow.value = ApkResolveUiState.Error(
+                        error.message ?: "Unable to resolve GitHub release APK."
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateControllerConfig(config: ControllerMappingConfig) {
+        viewModelScope.launch {
+            repository.saveControllerConfig(config)
+        }
+    }
+
+    fun updateTvMirrorSettings(cleanHud: Boolean, presentationEnabled: Boolean) {
+        viewModelScope.launch {
+            repository.saveTvMirrorSettings(cleanHud = cleanHud, presentationEnabled = presentationEnabled)
+        }
     }
 
     fun clearFeedback() {

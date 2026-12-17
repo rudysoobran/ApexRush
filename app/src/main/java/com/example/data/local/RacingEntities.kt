@@ -18,7 +18,12 @@ data class PlayerProfileEntity(
     val totalWins: Int = 0,
     val totalDriftPoints: Int = 0,
     val totalTakedowns: Int = 0,
-    val highestSpeedKmh: Int = 0
+    val highestSpeedKmh: Int = 0,
+    val githubRepoInput: String = "",
+    val apkDownloadUrl: String = "",
+    val controllerConfigJson: String = "",
+    val tvMirrorCleanHud: Boolean = true,
+    val tvPresentationEnabled: Boolean = true
 )
 
 @Entity(tableName = "car_progress")

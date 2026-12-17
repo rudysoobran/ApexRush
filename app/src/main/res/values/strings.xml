@@ -23,4 +23,6 @@
     <string name="cd_throttle">Throttle accelerate</string>
     <string name="cd_nitro_boost">Activate nitro boost</string>
     <string name="cd_fire_weapon">Fire mounted weapons</string>
+    <string name="cd_controller_settings">Bluetooth controller settings and button mapping</string>
+    <string name="cd_tv_mirror">TV screen mirroring and dual Bluetooth setup</string>
 </resources>

@@ -6,7 +6,8 @@ import com.example.R
 
 enum class ControlMode(val label: String, val subtitle: String) {
     TOUCH_PADS("Touch Steer", "Thumb steering + Drift, Fire & Nitro pedals"),
-    TILT_STEER("Tilt Steer", "Accelerometer steering + Right-thumb pedals")
+    TILT_STEER("Tilt Steer", "Accelerometer steering + Right-thumb pedals"),
+    GAMEPAD("Controller", "Bluetooth gamepad with custom button mapping")
 }
 
 enum class RaceDifficulty(

@@ -22,24 +22,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,10 +59,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.CarProgressEntity
-import com.example.data.local.PlayerProfileEntity
+import com.example.engine.BluetoothControllerHelper
+import com.example.engine.ControllerInputManager
+import com.example.engine.TvMirrorManager
 import com.example.engine.formatRaceTime
 import com.example.model.ControlMode
 import com.example.model.RaceDifficulty
@@ -72,6 +85,9 @@ fun PaddockScreen(
     onLaunchRace: () -> Unit,
     onOpenGarage: () -> Unit,
     onOpenCircuits: () -> Unit,
+    onOpenApkQr: () -> Unit,
+    onOpenControllerSettings: () -> Unit,
+    onOpenTvMirror: () -> Unit,
     onSetControlMode: (ControlMode) -> Unit,
     onSetDifficulty: (RaceDifficulty) -> Unit,
     onSetHapticsEnabled: (Boolean) -> Unit,
@@ -89,6 +105,9 @@ fun PaddockScreen(
 
     val activeControl = ControlMode.entries.firstOrNull { it.name == profile.controlMode } ?: ControlMode.TOUCH_PADS
     val activeDifficulty = RaceDifficulty.entries.firstOrNull { it.name == profile.difficulty } ?: RaceDifficulty.PRO
+    val connectedGamepads by ControllerInputManager.connectedGamepads.collectAsStateWithLifecycle()
+    val dualBt by BluetoothControllerHelper.dualStatus.collectAsStateWithLifecycle()
+    val displayStatus by TvMirrorManager.displayStatus.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = modifier
@@ -150,7 +169,38 @@ fun PaddockScreen(
                                 )
                             }
 
-                            CreditsBadge(credits = profile.credits)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onOpenTvMirror,
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        contentColor = if (displayStatus.isTvConnected) TrackEmerald else NitroCyan
+                                    ),
+                                    modifier = Modifier.testTag("open_tv_mirror_hero_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (displayStatus.isTvConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                                        contentDescription = stringResource(R.string.cd_tv_mirror)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onOpenApkQr,
+                                    colors = IconButtonDefaults.iconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        contentColor = NitroCyan
+                                    ),
+                                    modifier = Modifier.testTag("open_apk_qr_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.QrCode2,
+                                        contentDescription = "Open full-screen GitHub APK QR code"
+                                    )
+                                }
+                                CreditsBadge(credits = profile.credits)
+                            }
                         }
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -343,10 +393,15 @@ fun PaddockScreen(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ControlMode.entries.forEach { mode ->
                             val selected = mode == activeControl
+                            val modeIcon = when (mode) {
+                                ControlMode.TOUCH_PADS -> Icons.Default.TouchApp
+                                ControlMode.TILT_STEER -> Icons.Default.ScreenRotation
+                                ControlMode.GAMEPAD -> Icons.Default.Gamepad
+                            }
                             Surface(
                                 onClick = { onSetControlMode(mode) },
                                 color = if (selected) {
@@ -363,28 +418,157 @@ fun PaddockScreen(
                                     .weight(1f)
                                     .testTag("control_mode_${mode.name.lowercase()}")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (mode == ControlMode.TOUCH_PADS) {
-                                            Icons.Default.Gamepad
-                                        } else {
-                                            Icons.Default.ScreenRotation
-                                        },
+                                        imageVector = modeIcon,
                                         contentDescription = null,
                                         tint = if (selected) NitroCyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
                                         text = mode.label,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (selected) NitroCyan else MaterialTheme.colorScheme.onSurface
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) NitroCyan else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // Bluetooth Controller Pairing & Custom Mapping Entry
+                    val hasGamepad = connectedGamepads.isNotEmpty()
+                    Surface(
+                        onClick = onOpenControllerSettings,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasGamepad) TrackEmerald.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_controller_settings_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (hasGamepad) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
+                                contentDescription = stringResource(R.string.cd_controller_settings),
+                                tint = if (hasGamepad) TrackEmerald else NitroCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Bluetooth Controller & Mapping",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (hasGamepad) {
+                                        "Connected: ${connectedGamepads.first().name} • Tap to remap"
+                                    } else {
+                                        "Pair gamepad & customize throttle, drift, nitro, fire"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (hasGamepad) TrackEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = (if (hasGamepad) TrackEmerald else NitroCyan).copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (hasGamepad) "READY" else "SETUP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (hasGamepad) TrackEmerald else NitroCyan,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // TV Screen Mirroring & Dual Bluetooth Entry
+                    val tvReady = displayStatus.isTvConnected || dualBt.isDualBluetoothActive
+                    Surface(
+                        onClick = onOpenTvMirror,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(
+                            1.dp,
+                            if (tvReady) TrackEmerald.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_tv_mirror_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (displayStatus.isTvConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                                contentDescription = stringResource(R.string.cd_tv_mirror),
+                                tint = if (tvReady) TrackEmerald else NitroCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mirror to TV & 2× Bluetooth",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = when {
+                                        displayStatus.isTvConnected ->
+                                            "TV: ${displayStatus.primaryTvName ?: "Connected"} • ${dualBt.activeSimultaneousCount} BT"
+                                        dualBt.isDualBluetoothActive ->
+                                            "2× BT Active (Controller + ${dualBt.audioOutputRouteLabel})"
+                                        else ->
+                                            "Cast screen to TV & pair TV + Controller Bluetooth"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (tvReady) TrackEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = (if (tvReady) TrackEmerald else ChampionshipGold).copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (displayStatus.isTvConnected) "TV ON" else "${dualBt.activeSimultaneousCount}/2 BT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (tvReady) TrackEmerald else ChampionshipGold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
